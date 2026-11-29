@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bluetooth_serial/flutter_bluetooth_serial.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/api_service.dart';
 import '../services/database_helper.dart';
+import '../services/printer_service.dart';
 import '../services/sync_service.dart';
 
 class RiwayatScreen extends StatefulWidget {
@@ -25,6 +27,9 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   DateTime? _customStartDate;
   DateTime? _customEndDate;
   
+  String _namaCabang = '';
+  String _namaKasir = '';
+
   bool _sedangSinkron = false;
   bool _isOwner = false;
   
@@ -34,6 +39,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   void initState() {
     super.initState();
     _checkOwner();
+    _loadDataPengaturan();
     _loadRiwayat();
   }
 
@@ -41,6 +47,14 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       _isOwner = prefs.getBool('is_owner') ?? false;
+    });
+  }
+
+  Future<void> _loadDataPengaturan() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _namaCabang = prefs.getString('nama_cabang') ?? '';
+      _namaKasir = prefs.getString('nama_kasir') ?? '';
     });
   }
 
@@ -452,6 +466,135 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     await _loadRiwayat();
   }
 
+  void _showStrukDialog(Map<String, dynamic> trx) {
+    final items = (jsonDecode(trx['items_json']) as List<dynamic>)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+    final total = (trx['total'] as num).toInt();
+    final metode = trx['metode']?.toString() ?? 'Tunai';
+
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rincian Struk', textAlign: TextAlign.center),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('ID: ${trx['id_transaksi']}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                Text('Tanggal: ${trx['tanggal']} | ${trx['waktu']}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                const SizedBox(height: 8),
+                const Divider(),
+                
+                ...items.map((item) {
+                  final nama = item['nama'];
+                  final qty = (item['qty'] as num).toInt();
+                  final harga = (item['harga'] as num).toInt();
+                  final subtotal = harga * qty;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(child: Text('$qty x $nama', style: const TextStyle(fontSize: 14))),
+                        Text(_currencyFormat.format(subtotal), style: const TextStyle(fontSize: 14)),
+                      ],
+                    ),
+                  );
+                }),
+                
+                const Divider(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('TOTAL', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text(_currencyFormat.format(total), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFFD32F2F))),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('METODE', style: TextStyle(fontSize: 12)),
+                    Text(metode.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context), 
+            child: const Text('Tutup')
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              final printerAddress = prefs.getString('printer_address');
+              
+              if (printerAddress == null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Printer belum dipilih. Pilih di menu Pengaturan.'))
+                );
+                return;
+              }
+
+              final printers = await PrinterService.getPrinters();
+              BluetoothDevice? printer;
+              for (final p in printers) {
+                if (p.address == printerAddress) {
+                  printer = p;
+                  break;
+                }
+              }
+
+              if (printer == null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Printer tidak ditemukan. Pastikan Bluetooth menyala.'))
+                );
+                return;
+              }
+
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Mencetak struk...'))
+              );
+
+              final sukses = await PrinterService.cetakStruk(
+                printer, 
+                _namaCabang,
+                _namaKasir, 
+                trx['id_transaksi'].toString(), 
+                items, 
+                total, 
+                total, 
+                0,     
+                metode
+              );
+
+              if (!context.mounted) return;
+              Navigator.pop(context); 
+              
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(sukses ? 'Struk berhasil dicetak!' : 'Gagal mencetak struk. Cek printer.'))
+              );
+            },
+            icon: const Icon(Icons.print, color: Colors.white),
+            label: const Text('Cetak Struk'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD32F2F),
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildOmsetMetode(String label, int amount, IconData icon, Color color) => Row(children: [
     Icon(icon, size: 20, color: color), const SizedBox(width: 6), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(fontSize: 12)), Text(_currencyFormat.format(amount), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, color: color))])),
   ]);
@@ -472,10 +615,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
       margin: const EdgeInsets.only(bottom: 8), elevation: 1, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          final items = jsonDecode(trx['items_json']) as List<dynamic>;
-          showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: const Text('Detail Transaksi'), content: SizedBox(width: double.maxFinite, child: ListView.builder(shrinkWrap: true, itemCount: items.length, itemBuilder: (context, i) { final item = Map<String, dynamic>.from(items[i] as Map); return Text('${item['qty']}x ${item['nama']} - ${_currencyFormat.format(item['harga'])}'); })), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup'))]));
-        },
+        onTap: () => _showStrukDialog(trx),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           child: Row(
