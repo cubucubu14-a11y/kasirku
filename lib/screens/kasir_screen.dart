@@ -408,7 +408,7 @@ class _KasirScreenState extends State<KasirScreen> {
     // PERBAIKAN RESPONSIVE: Cek apakah layar lebar (Tablet) atau HP
     final isTablet = MediaQuery.of(context).size.width > 600;
     // Kalau tablet 4 kolom, kalau HP 2 kolom
-    final crossAxisCount = isTablet ? 4 : 2; 
+    final crossAxisCount = isTablet ? 4 : 3; 
 
     return Scaffold(
       appBar: AppBar(
@@ -426,7 +426,7 @@ class _KasirScreenState extends State<KasirScreen> {
           padding: const EdgeInsets.all(12),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount, // INI BERUBAH OTOMATIS
-            childAspectRatio: 0.75, 
+            childAspectRatio: 0.65, 
             crossAxisSpacing: 12, 
             mainAxisSpacing: 12
           ),
