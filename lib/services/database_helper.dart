@@ -21,7 +21,7 @@ class DatabaseHelper {
 
   Future<void> _createDB(Database db, int version) async {
     await db.execute('''CREATE TABLE produk (id TEXT PRIMARY KEY, nama TEXT NOT NULL, harga INTEGER NOT NULL, kategori TEXT NOT NULL, gambar TEXT DEFAULT '')''');
-    await db.execute('''CREATE TABLE transaksi (id_transaksi TEXT PRIMARY KEY, tanggal TEXT NOT NULL, waktu TEXT NOT NULL, total INTEGER NOT NULL, items_json TEXT NOT NULL, status_sync INTEGER NOT NULL, metode TEXT DEFAULT 'Tunai')''');
+    await db.execute('''CREATE TABLE transaksi (id_transaksi TEXT PRIMARY KEY, tanggal TEXT NOT NULL, waktu TEXT NOT NULL, total INTEGER NOT NULL, items_json TEXT NOT NULL, status_sync INTEGER NOT NULL DEFAULT 0, metode TEXT DEFAULT 'Tunai')''');
     await _createSyncQueue(db);
     await _seedProducts(db);
   }
@@ -62,7 +62,17 @@ class DatabaseHelper {
     });
   }
 
-  Future<int> editTransaksi(Map<String, dynamic> trx) async => (await database).update('transaksi', trx, where: 'id_transaksi = ?', whereArgs: [trx['id_transaksi']]);
+  Future<int> editTransaksi(Map<String, dynamic> trx) async {
+    final db = await database;
+    final local = Map<String, dynamic>.from(trx);
+    local['status_sync'] = 0;
+    return db.update(
+      'transaksi',
+      local,
+      where: 'id_transaksi = ?',
+      whereArgs: [local['id_transaksi']],
+    );
+  }
 
   Future<void> editTransaksiOffline(Map<String, dynamic> trx, Map<String, dynamic> payload) async {
     final db = await database;
@@ -82,12 +92,30 @@ class DatabaseHelper {
   }
 
   Future<void> _queue(DatabaseExecutor db, String id, String action, Map<String, dynamic> payload) async {
-    await db.insert('sync_queue', {'transaction_id': id, 'action': action, 'payload_json': jsonEncode(payload), 'created_at': DateTime.now().toIso8601String()}, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert(
+      'sync_queue',
+      {
+        'transaction_id': id,
+        'action': action,
+        'payload_json': jsonEncode(payload),
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> enqueueSyncOperation({required String id, required String action, required Map<String, dynamic> payload, bool replace = true}) async {
     final db = await database;
-    await db.insert('sync_queue', {'transaction_id': id, 'action': action, 'payload_json': jsonEncode(payload), 'created_at': DateTime.now().toIso8601String()}, conflictAlgorithm: replace ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore);
+    await db.insert(
+      'sync_queue',
+      {
+        'transaction_id': id,
+        'action': action,
+        'payload_json': jsonEncode(payload),
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: replace ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+    );
   }
 
   Future<List<Map<String, dynamic>>> getPendingSyncOperations() async => (await database).query('sync_queue', orderBy: 'created_at ASC');
@@ -100,22 +128,18 @@ class DatabaseHelper {
     });
   }
 
-  // --- FUNGSI GET TRANSAKSI (DIPERBARUI) ---
   Future<List<Map<String, dynamic>>> getTransaksi({String? filterTanggal}) async {
     final db = await database;
     if (filterTanggal != null && filterTanggal.isNotEmpty) {
       if (filterTanggal.length == 7) {
-        // Filter Bulan (format YYYY-MM)
         return db.query('transaksi', where: 'tanggal LIKE ?', whereArgs: ['$filterTanggal%'], orderBy: 'tanggal DESC, waktu DESC');
       } else {
-        // Filter Tanggal Spesifik (format YYYY-MM-DD)
         return db.query('transaksi', where: 'tanggal = ?', whereArgs: [filterTanggal], orderBy: 'tanggal DESC, waktu DESC');
       }
     }
     return db.query('transaksi', orderBy: 'tanggal DESC, waktu DESC');
   }
 
-  // FUNGSI BARU: Filter Rentang Tanggal (Mulai - Selesai)
   Future<List<Map<String, dynamic>>> getTransaksiRange({String? startDate, String? endDate}) async {
     final db = await database;
     if (startDate != null && endDate != null) {
@@ -132,8 +156,7 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getTransaksiBelumSync() async => (await database).query('transaksi', where: 'status_sync = ?', whereArgs: [0], orderBy: 'tanggal ASC, waktu ASC');
   Future<int> updateStatusSync(String id) async => (await database).update('transaksi', {'status_sync': 1}, where: 'id_transaksi = ?', whereArgs: [id]);
   Future<int> updateStatusSyncPending(String id) async => (await database).update('transaksi', {'status_sync': 0}, where: 'id_transaksi = ?', whereArgs: [id]);
-  
-  // FUNGSI HAPUS TRANSAKSI + ANTREAN
+
   Future<int> hapusTransaksi(String id) async {
     final db = await database;
     return await db.transaction((txn) async {
