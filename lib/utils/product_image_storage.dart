@@ -3,6 +3,15 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+bool isProductImageAvailable(String? imagePath) {
+  if (imagePath == null || imagePath.isEmpty) return false;
+  try {
+    return File(imagePath).existsSync();
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<String?> saveProductImage(String originalPath) async {
   if (originalPath.isEmpty) return null;
 
